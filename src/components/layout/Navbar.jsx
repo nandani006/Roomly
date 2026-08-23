@@ -1,0 +1,240 @@
+import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Menu,
+  Search,
+  LogOut,
+  User,
+  Shield,
+  UserCheck,
+  GraduationCap,
+  Bell,
+  UtensilsCrossed,
+  Wrench,
+  CalendarCheck,
+  BellRing,
+  Check
+} from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import { useHostel } from '../../context/HostelContext';
+import { Avatar } from '../common/Avatar';
+import { getRoleConfig } from '../../routes/roleConfig';
+
+export const Navbar = ({ onOpenSidebar }) => {
+  const navigate = useNavigate();
+  const { user, role, logout } = useAuth();
+  const { notifications, markNotificationAsRead, markAllNotificationsAsRead } = useHostel();
+
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
+
+  const config = getRoleConfig(role);
+
+  // Filter notifications for student vs warden/admin
+  const relevantNotifications = notifications.filter((n) => {
+    if (role === 'student') {
+      return !n.recipientStudentId || n.recipientStudentId === user?.studentId || n.recipientStudentId === 'ST1024';
+    }
+    return true;
+  });
+
+  const unreadCount = relevantNotifications.filter((n) => !n.read).length;
+
+  const handleLogout = () => {
+    logout();
+    navigate('/login', { replace: true });
+  };
+
+  const getRoleIcon = () => {
+    if (role === 'warden') return <UserCheck className="w-3.5 h-3.5 text-[#A47745]" />;
+    if (role === 'student') return <GraduationCap className="w-3.5 h-3.5 text-[#8D5961]" />;
+    return <Shield className="w-3.5 h-3.5 text-[#8D5961]" />;
+  };
+
+  const getNotificationIcon = (type) => {
+    if (type === 'mess') return <UtensilsCrossed className="w-3.5 h-3.5 text-[#8D5961]" />;
+    if (type === 'complaint') return <Wrench className="w-3.5 h-3.5 text-[#A47745]" />;
+    if (type === 'leave') return <CalendarCheck className="w-3.5 h-3.5 text-[#58775D]" />;
+    return <BellRing className="w-3.5 h-3.5 text-[#8D5961]" />;
+  };
+
+  return (
+    <header className="sticky top-0 z-30 h-16 bg-[#FFFDFA] border-b border-[#EEE4DD] px-4 sm:px-6 flex items-center justify-between">
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={onOpenSidebar}
+          className="lg:hidden p-2 rounded-xl text-[#756963] hover:text-[#443631] hover:bg-[#FAF5F1] transition-colors"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+
+        {/* Global Search Bar */}
+        <div className="relative hidden sm:block w-72">
+          <Search className="w-4 h-4 absolute left-3 top-2.5 text-[#8B7D76]" />
+          <input
+            type="text"
+            placeholder={
+              role === 'student'
+                ? "Search my room, meals or notices..."
+                : "Search residents, rooms or circulars..."
+            }
+            className="w-full pl-9 pr-3 py-1.5 text-xs rounded-[11px] border border-[#EADFD8] bg-white text-[#51433E] placeholder-[#A0928C] focus:outline-none focus:border-[#8D5961] shadow-xs"
+            onClick={() => {
+              const el = document.getElementById('search-palette-trigger');
+              if (el) el.click();
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2.5 sm:gap-3">
+        {/* Subtle Role Badge */}
+        <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FAF5F1] text-[#756963] border border-[#EEE4DD] text-[11px] font-medium">
+          {getRoleIcon()}
+          <span>{user?.roleTitle || config.roleTitle}</span>
+        </div>
+
+        {/* Notification Bell Dropdown */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setShowNotifications(!showNotifications);
+              setShowProfileMenu(false);
+            }}
+            title="Notifications"
+            className="p-2 rounded-xl text-[#756963] hover:text-[#443631] hover:bg-[#FAF5F1] transition-colors relative"
+          >
+            <Bell className="w-4 h-4" />
+            {unreadCount > 0 && (
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#8D5961] ring-2 ring-white animate-pulse" />
+            )}
+          </button>
+
+          {showNotifications && (
+            <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white border border-[#EEE4DD] rounded-2xl shadow-[0_10px_35px_rgba(68,54,49,0.12)] py-2 z-50 animate-scale-in">
+              <div className="px-4 py-2 border-b border-[#EEE4DD]/80 flex items-center justify-between">
+                <div>
+                  <h4 className="text-xs font-bold text-[#443631]">Notifications</h4>
+                  <span className="text-[10px] text-[#8B7D76]">{unreadCount} unread updates</span>
+                </div>
+
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={markAllNotificationsAsRead}
+                    className="text-[10px] font-medium text-[#8D5961] hover:underline"
+                  >
+                    Mark all read
+                  </button>
+                )}
+              </div>
+
+              <div className="max-h-72 overflow-y-auto divide-y divide-[#EEE4DD]/50">
+                {relevantNotifications.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-[#8B7D76]">
+                    No new notifications.
+                  </div>
+                ) : (
+                  relevantNotifications.map((notif) => (
+                    <div
+                      key={notif.id}
+                      onClick={() => {
+                        markNotificationAsRead(notif.id);
+                        setShowNotifications(false);
+                        if (notif.link) navigate(notif.link);
+                      }}
+                      className={`p-3.5 hover:bg-[#FAF5F1] transition-colors cursor-pointer flex items-start gap-3 text-xs ${
+                        !notif.read ? 'bg-[#FAF5F1]/60' : ''
+                      }`}
+                    >
+                      <div className="p-2 rounded-xl bg-white border border-[#EEE4DD] flex-shrink-0 mt-0.5">
+                        {getNotificationIcon(notif.type)}
+                      </div>
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-1">
+                          <p className="font-semibold text-[#443631] truncate">
+                            {notif.title}
+                          </p>
+                          <span className="text-[10px] text-[#8B7D76] whitespace-nowrap">
+                            {notif.time}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#756963] mt-0.5 line-clamp-2 leading-relaxed">
+                          {notif.message}
+                        </p>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* User Profile Dropdown */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setShowProfileMenu(!showProfileMenu);
+              setShowNotifications(false);
+            }}
+            className="flex items-center gap-2.5 pl-2 py-1 rounded-xl hover:bg-[#FAF5F1] transition-colors text-left"
+          >
+            <Avatar
+              src={user?.avatar}
+              name={user?.name || 'Aanya Kapoor'}
+              size="sm"
+            />
+            <div className="hidden md:block">
+              <span className="block text-xs font-semibold text-[#443631] leading-tight">
+                {user?.name || 'Aanya Kapoor'}
+              </span>
+              <span className="block text-[10px] text-[#8B7D76]">
+                {user?.subtitle || user?.roleTitle || config.roleTitle}
+              </span>
+            </div>
+          </button>
+
+          {showProfileMenu && (
+            <div className="absolute right-0 mt-2 w-52 bg-white border border-[#EEE4DD] rounded-2xl shadow-[0_10px_30px_rgba(68,54,49,0.1)] py-1.5 z-50 animate-scale-in">
+              <div className="px-3.5 py-2 border-b border-[#EEE4DD]/80">
+                <p className="text-xs font-bold text-[#443631]">{user?.name}</p>
+                <p className="text-[10px] text-[#8B7D76] truncate">{user?.email}</p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowProfileMenu(false);
+                  navigate(config.profilePath || config.dashboardPath);
+                }}
+                className="w-full px-3.5 py-2 text-xs text-left flex items-center gap-2 text-[#51433E] hover:bg-[#FAF5F1] transition-colors"
+              >
+                <User className="w-3.5 h-3.5 text-[#8D5961]" />
+                <span>My Profile</span>
+              </button>
+
+              <div className="my-1 border-t border-[#EEE4DD]/80" />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowProfileMenu(false);
+                  handleLogout();
+                }}
+                className="w-full px-3.5 py-2 text-xs text-left flex items-center gap-2 text-[#9A5D64] hover:bg-[#F1DDDD]/50 transition-colors font-medium"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+};
