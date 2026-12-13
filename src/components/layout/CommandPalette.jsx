@@ -2,8 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Search,
-  ArrowRight,
-  Sparkles
+  ArrowRight
 } from 'lucide-react';
 import { useHostel } from '../../context/HostelContext';
 import { useAuth } from '../../context/AuthContext';
@@ -18,7 +17,7 @@ export const CommandPalette = () => {
 
   const config = getRoleConfig(role);
   const navItems = config.navigation || [];
-  const basePrefix = role === 'student' ? '/student' : role === 'warden' ? '/warden' : '/admin';
+  const basePrefix = role === 'student' ? '/student' : '/warden';
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -123,7 +122,7 @@ export const CommandPalette = () => {
             </div>
           )}
 
-          {/* Students (Admin & Warden only) */}
+          {/* Students (Warden only) */}
           {filteredStudents.length > 0 && (
             <div>
               <span className="block px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#A0928C]">
@@ -148,7 +147,7 @@ export const CommandPalette = () => {
             </div>
           )}
 
-          {/* Rooms (Admin & Warden only) */}
+          {/* Rooms (Warden only) */}
           {filteredRooms.length > 0 && (
             <div>
               <span className="block px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#A0928C]">

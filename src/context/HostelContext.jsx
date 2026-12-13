@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
 import {
   initialStudents,
   initialRooms,
@@ -16,13 +16,35 @@ import {
   initialActivityTimeline
 } from '../data/initialData';
 import { getStorageItem, setStorageItem, clearStorage } from '../utils/storage';
-import { computeHostelMetrics } from '../utils/calculations';
+import { computeHostelMetrics, computeStudentFeeSummary, getPaymentDisplayStatus, getDaysUntilDate } from '../utils/calculations';
+import { formatCurrency, formatDate, formatTime12h, getLocalTodayIso, getLocalRelativeIso } from '../utils/formatters';
 import { useToast } from './ToastContext';
+import { useAuth } from './AuthContext';
 
 const HostelContext = createContext();
 
+/**
+ * Computes consistent room occupancy counters and availability status from its beds array.
+ */
+const recalculateRoomOccupancy = (room, updatedBeds) => {
+  const occupiedCount = updatedBeds.filter((b) => b.status === 'Occupied').length;
+  return {
+    ...room,
+    beds: updatedBeds,
+    occupied: occupiedCount,
+    available: room.capacity - occupiedCount,
+    status:
+      occupiedCount === room.capacity
+        ? 'Full'
+        : occupiedCount === 0
+        ? 'Available'
+        : 'Partially Occupied',
+  };
+};
+
 export const HostelProvider = ({ children }) => {
   const { addToast } = useToast();
+  const { user, role } = useAuth();
 
   // Dark mode state
   const [darkMode, setDarkMode] = useState(() => {
@@ -38,110 +60,241 @@ export const HostelProvider = ({ children }) => {
     }
   }, [darkMode]);
 
-  const toggleDarkMode = () => setDarkMode((prev) => !prev);
+  const toggleDarkMode = useCallback(() => setDarkMode((prev) => !prev), []);
 
-  // Main data states with localStorage backing
-  const [students, setStudents] = useState(() => getStorageItem('students_v6', initialStudents));
-  const [rooms, setRooms] = useState(() => getStorageItem('rooms_v6', initialRooms));
+  // Main shared data states with localStorage backing
+  const [students, setStudents] = useState(() => getStorageItem('students_v8', initialStudents));
+  const [rooms, setRooms] = useState(() => getStorageItem('rooms_v8', initialRooms));
   const [attendance, setAttendance] = useState(() => getStorageItem('attendance_v6', initialAttendanceRecords));
-  const [leaveRequests, setLeaveRequests] = useState(() => getStorageItem('leave_requests_v6', initialLeaveRequests));
+  const [leaveRequests, setLeaveRequests] = useState(() => getStorageItem('leave_requests_v7', initialLeaveRequests));
   const [complaints, setComplaints] = useState(() => getStorageItem('complaints_v6', initialComplaints));
-  const [payments, setPayments] = useState(() => getStorageItem('payments_v6', initialPayments));
+  const [payments, setPayments] = useState(() => getStorageItem('payments_v7', initialPayments));
   const [staff, setStaff] = useState(() => getStorageItem('staff_v6', initialStaff));
   const [notices, setNotices] = useState(() => getStorageItem('notices_v6', initialNotices));
   const [mess, setMess] = useState(() => getStorageItem('mess_v6', initialMessData));
-  const [notifications, setNotifications] = useState(() => getStorageItem('notifications_v6', initialNotifications));
+  const [notifications, setNotifications] = useState(() => getStorageItem('notifications_v7', initialNotifications));
   const [activityTimeline, setActivityTimeline] = useState(() => getStorageItem('activities_v6', initialActivityTimeline));
   const [settings, setSettings] = useState(() => getStorageItem('settings_v6', initialHostelSettings));
 
   // Sync back to storage on change
-  useEffect(() => { setStorageItem('students_v6', students); }, [students]);
-  useEffect(() => { setStorageItem('rooms_v6', rooms); }, [rooms]);
+  useEffect(() => { setStorageItem('students_v8', students); }, [students]);
+  useEffect(() => { setStorageItem('rooms_v8', rooms); }, [rooms]);
   useEffect(() => { setStorageItem('attendance_v6', attendance); }, [attendance]);
-  useEffect(() => { setStorageItem('leave_requests_v6', leaveRequests); }, [leaveRequests]);
+  useEffect(() => { setStorageItem('leave_requests_v7', leaveRequests); }, [leaveRequests]);
   useEffect(() => { setStorageItem('complaints_v6', complaints); }, [complaints]);
-  useEffect(() => { setStorageItem('payments_v6', payments); }, [payments]);
+  useEffect(() => { setStorageItem('payments_v7', payments); }, [payments]);
   useEffect(() => { setStorageItem('staff_v6', staff); }, [staff]);
   useEffect(() => { setStorageItem('notices_v6', notices); }, [notices]);
   useEffect(() => { setStorageItem('mess_v6', mess); }, [mess]);
-  useEffect(() => { setStorageItem('notifications_v6', notifications); }, [notifications]);
+  useEffect(() => { setStorageItem('notifications_v7', notifications); }, [notifications]);
   useEffect(() => { setStorageItem('activities_v6', activityTimeline); }, [activityTimeline]);
   useEffect(() => { setStorageItem('settings_v6', settings); }, [settings]);
 
   // Log activity helper
-  const addActivity = (title, type = 'general', actor = 'Hostel Office') => {
+  const addActivity = useCallback((title, type = 'general', actor = 'Hostel Office') => {
     const newActivity = {
-      id: `ACT-${Date.now()}`,
+      id: `ACT-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       title,
       time: 'Just now',
       type,
       actor,
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80'
+      avatar: null
     };
     setActivityTimeline((prev) => [newActivity, ...prev]);
-  };
+  }, []);
 
-  // Add Notification helper
-  const addNotification = (title, message, type = 'info', link = '/student/dashboard', recipientStudentId = null) => {
-    const newNotification = {
-      id: `NT-${Date.now()}`,
-      title,
-      message,
-      time: 'Just now',
-      read: false,
-      type,
-      link,
-      recipientStudentId
-    };
-    setNotifications((prev) => [newNotification, ...prev]);
-  };
+  /**
+   * Centralized role-aware notification helper.
+   * Supports dedupeKey so reloads or re-renders never produce duplicate notifications.
+   */
+  const addNotification = useCallback((
+    titleOrPayload,
+    message,
+    type = 'info',
+    link = '/student/dashboard',
+    recipientStudentId = null,
+    recipientRole = null
+  ) => {
+    const payload =
+      typeof titleOrPayload === 'object' && titleOrPayload !== null
+        ? titleOrPayload
+        : {
+            title: titleOrPayload,
+            message,
+            type,
+            link,
+            recipientStudentId,
+            recipientRole: recipientRole || (recipientStudentId ? 'student' : 'all'),
+          };
+
+    const resolvedRole = payload.recipientRole || (payload.recipientStudentId ? 'student' : 'all');
+
+    setNotifications((prev) => {
+      if (payload.dedupeKey && prev.some((n) => n.dedupeKey === payload.dedupeKey)) {
+        return prev;
+      }
+
+      const newNotification = {
+        id: `NT-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: payload.title,
+        message: payload.message,
+        time: 'Just now',
+        createdAt: new Date().toISOString(),
+        read: false,
+        type: payload.type || 'info',
+        link: payload.link || '/student/dashboard',
+        routeKey: payload.routeKey || null,
+        recipientRole: resolvedRole,
+        recipientStudentId: payload.recipientStudentId || null,
+        dedupeKey: payload.dedupeKey || null,
+      };
+
+      return [newNotification, ...prev];
+    });
+  }, []);
+
+  // Automatic fee due-date reminder generator (deduplicated per payment + status + dueDate)
+  useEffect(() => {
+    const activeStudentId = role === 'student' ? (user?.studentId || user?.id || null) : null;
+    if (!activeStudentId) return;
+
+    const studentPayments = payments.filter((p) => p.studentId === activeStudentId);
+    studentPayments.forEach((p) => {
+      const displayStatus = getPaymentDisplayStatus(p);
+      if (displayStatus === 'Paid' || !(Number(p.balance) > 0)) return;
+
+      const days = getDaysUntilDate(p.dueDate);
+      const dedupeKey = `fee-reminder-${p.id}-${displayStatus}-${p.dueDate}`;
+
+      if (displayStatus === 'Overdue') {
+        const overdueDays = Math.abs(days || 0);
+        addNotification({
+          title: 'Payment Overdue',
+          message: `${p.feeType}: ${formatCurrency(p.balance)} was due on ${formatDate(p.dueDate)} (${overdueDays} day${overdueDays === 1 ? '' : 's'} overdue).`,
+          type: 'payment',
+          routeKey: 'payments',
+          link: '/student/payments',
+          recipientRole: 'student',
+          recipientStudentId: p.studentId,
+          dedupeKey,
+        });
+      } else if (displayStatus === 'Due Soon') {
+        const dueLabel = days === 0 ? 'today' : `in ${days} day${days === 1 ? '' : 's'}`;
+        addNotification({
+          title: 'Fee Due Soon',
+          message: `${p.feeType}: ${formatCurrency(p.balance)} is due ${dueLabel} (${formatDate(p.dueDate)}).`,
+          type: 'payment',
+          routeKey: 'payments',
+          link: '/student/payments',
+          recipientRole: 'student',
+          recipientStudentId: p.studentId,
+          dedupeKey,
+        });
+      } else if (p.dueDate && days !== null) {
+        addNotification({
+          title: 'Upcoming Fee Due Date',
+          message: `${p.feeType}: Pending balance ${formatCurrency(p.balance)} is due on ${formatDate(p.dueDate)} (${days} days remaining).`,
+          type: 'payment',
+          routeKey: 'payments',
+          link: '/student/payments',
+          recipientRole: 'student',
+          recipientStudentId: p.studentId,
+          dedupeKey,
+        });
+      }
+    });
+  }, [payments, role, user?.studentId, user?.id, addNotification]);
+
+  // Helper to sync a student's feeStatus in `students` from updated payments array
+  const syncStudentFeeStatus = useCallback((studentId, updatedPayments) => {
+    const summary = computeStudentFeeSummary(
+      updatedPayments.filter((p) => p.studentId === studentId)
+    );
+    setStudents((prev) =>
+      prev.map((s) => (s.id === studentId ? { ...s, feeStatus: summary.overallStatus } : s))
+    );
+  }, []);
 
   // 1. STUDENT ACTIONS
   const addStudent = (studentData) => {
     const newId = studentData.id || `ST${1050 + students.length + 1}`;
+    const hasRoom = Boolean(studentData.room && String(studentData.room).trim());
     let assignedBed = studentData.bed;
+    let assignedFloor = hasRoom ? (studentData.floor || 1) : null;
 
-    // Find available bed if room is provided but bed wasn't specified
-    if (studentData.room && !assignedBed) {
+    if (hasRoom) {
       const matchRoom = rooms.find(
         (r) =>
           (r.id === studentData.room || r.roomNumber === studentData.room) &&
           (!studentData.hostel || r.hostel === studentData.hostel)
       );
       if (matchRoom) {
-        const freeBed = matchRoom.beds.find((b) => b.status === 'Available');
-        if (freeBed) assignedBed = freeBed.bedId;
+        assignedFloor = matchRoom.floor || assignedFloor;
+        if (!assignedBed) {
+          const freeBed = matchRoom.beds.find((b) => b.status === 'Available');
+          if (freeBed) assignedBed = freeBed.bedId;
+        }
       }
     }
 
     const newStudent = {
       ...studentData,
       id: newId,
-      bed: assignedBed ? String(assignedBed) : undefined,
+      hostel: hasRoom ? (studentData.hostel || 'Rose Hostel') : null,
+      block: hasRoom ? (studentData.block || studentData.hostel || 'Rose Hostel') : null,
+      floor: assignedFloor,
+      room: hasRoom ? String(studentData.room).trim() : null,
+      bed: hasRoom && assignedBed ? String(assignedBed) : null,
+      roomStatus: hasRoom ? 'Allocated' : 'Room Not Allocated',
       status: studentData.status || 'Active',
       attendance: studentData.attendance || 100,
-      feeStatus: studentData.feeStatus || 'Paid',
-      admissionDate: studentData.admissionDate || new Date().toISOString().split('T')[0],
-      avatar: studentData.avatar || `https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80`
+      feeStatus: studentData.feeStatus || 'Pending',
+      admissionDate: studentData.admissionDate || getLocalTodayIso(),
+      avatar: studentData.avatar || null
     };
 
     setStudents((prev) => [newStudent, ...prev]);
 
-    // Automatically create and add an attendance record for the new resident
+    // Automatically create a corresponding fee invoice for the new resident
+    const dueDate = getLocalRelativeIso(14);
+    const cleanNum = newId.replace(/[^A-Za-z0-9]/g, '');
+    const newPayment = {
+      id: `PAY-2026-${cleanNum}`,
+      studentId: newId,
+      studentName: newStudent.name,
+      hostel: newStudent.hostel || 'Room Not Allocated',
+      block: newStudent.hostel || 'Room Not Allocated',
+      floor: assignedFloor || '--',
+      room: newStudent.room ? String(newStudent.room) : 'Not Allocated',
+      course: newStudent.course || 'Undergraduate Resident',
+      feeType: 'Hostel & Mess Term Fee (2026-27)',
+      amount: 45000,
+      amountPaid: newStudent.feeStatus === 'Paid' ? 45000 : 0,
+      balance: newStudent.feeStatus === 'Paid' ? 0 : 45000,
+      dueDate,
+      paymentDate: newStudent.feeStatus === 'Paid' ? getLocalTodayIso() : null,
+      status: newStudent.feeStatus === 'Paid' ? 'Paid' : 'Pending',
+      transactionId: null,
+      paymentMethod: null,
+      academicYear: '2026-2027',
+      invoiceNumber: `INV-RML-2026-${cleanNum}`,
+      paymentHistory: []
+    };
+    setPayments((prev) => [newPayment, ...prev]);
+
     const newAttendanceRecord = {
       studentId: newStudent.id,
       studentName: newStudent.name,
-      room: newStudent.room || '',
-      hostel: newStudent.hostel || 'Rose Hostel',
-      block: newStudent.hostel || 'Rose Hostel',
+      room: newStudent.room || 'Not Allocated',
+      hostel: newStudent.hostel || 'Room Not Allocated',
+      block: newStudent.hostel || 'Room Not Allocated',
       course: newStudent.course || '',
       status: 'Present',
       checkInTime: '08:30 AM',
-      date: new Date().toISOString().split('T')[0]
+      date: getLocalTodayIso()
     };
     setAttendance((prev) => [newAttendanceRecord, ...prev]);
 
-    // If assigned to room/bed, update the room
     if (newStudent.room && newStudent.bed) {
       setRooms((prevRooms) =>
         prevRooms.map((r) => {
@@ -161,21 +314,18 @@ export const HostelProvider = ({ children }) => {
               }
               return b;
             });
-            const occupiedCount = updatedBeds.filter((b) => b.status === 'Occupied').length;
-            return {
-              ...r,
-              beds: updatedBeds,
-              occupied: occupiedCount,
-              available: r.capacity - occupiedCount,
-              status: occupiedCount === r.capacity ? 'Full' : occupiedCount === 0 ? 'Available' : 'Partially Occupied'
-            };
+            return recalculateRoomOccupancy(r, updatedBeds);
           }
           return r;
         })
       );
     }
 
-    addActivity(`New student enrolled: ${newStudent.name} (${newStudent.hostel || 'Hostel'} Room ${newStudent.room || 'TBD'})`, 'student');
+    addActivity(
+      `New student enrolled: ${newStudent.name} (${newStudent.room ? `${newStudent.hostel || 'Hostel'} Room ${newStudent.room}` : 'Room Not Allocated'})`,
+      'student',
+      user?.name || 'Hostel Office'
+    );
     addToast(`Resident ${newStudent.name} added successfully.`);
     return newStudent;
   };
@@ -196,6 +346,11 @@ export const HostelProvider = ({ children }) => {
           : a
       )
     );
+    if (updatedData.name !== undefined) {
+      setPayments((prev) =>
+        prev.map((p) => (p.studentId === id ? { ...p, studentName: updatedData.name } : p))
+      );
+    }
     addToast('Resident profile updated successfully.');
   };
 
@@ -203,7 +358,6 @@ export const HostelProvider = ({ children }) => {
     const student = students.find((s) => s.id === id);
     if (!student) return;
 
-    // Vacate bed if assigned
     if (student.room && student.bed) {
       setRooms((prevRooms) =>
         prevRooms.map((r) => {
@@ -214,14 +368,7 @@ export const HostelProvider = ({ children }) => {
               }
               return b;
             });
-            const occupiedCount = updatedBeds.filter((b) => b.status === 'Occupied').length;
-            return {
-              ...r,
-              beds: updatedBeds,
-              occupied: occupiedCount,
-              available: r.capacity - occupiedCount,
-              status: occupiedCount === 0 ? 'Available' : 'Partially Occupied'
-            };
+            return recalculateRoomOccupancy(r, updatedBeds);
           }
           return r;
         })
@@ -230,7 +377,7 @@ export const HostelProvider = ({ children }) => {
 
     setStudents((prev) => prev.filter((s) => s.id !== id));
     setAttendance((prev) => prev.filter((a) => a.studentId !== id));
-    addActivity(`Resident record removed: ${student.name}`, 'student');
+    addActivity(`Resident record removed: ${student.name}`, 'student', user?.name || 'Hostel Office');
     addToast(`Resident ${student.name} removed.`);
   };
 
@@ -240,11 +387,15 @@ export const HostelProvider = ({ children }) => {
     if (!targetStudent) return;
 
     let targetHostelName = '';
+    let targetRoomNumber = roomId.replace(/^[a-z]+-/, '');
+    let targetFloor = 1;
 
     setRooms((prevRooms) =>
       prevRooms.map((r) => {
         if (r.id === roomId || r.roomNumber === roomId) {
           targetHostelName = r.hostel;
+          targetRoomNumber = r.roomNumber;
+          targetFloor = r.floor;
           const updatedBeds = r.beds.map((b) => {
             if (b.bedId === String(bedId)) {
               return {
@@ -257,26 +408,30 @@ export const HostelProvider = ({ children }) => {
             }
             return b;
           });
-          const occupiedCount = updatedBeds.filter((b) => b.status === 'Occupied').length;
-          return {
-            ...r,
-            beds: updatedBeds,
-            occupied: occupiedCount,
-            available: r.capacity - occupiedCount,
-            status: occupiedCount === r.capacity ? 'Full' : 'Partially Occupied'
-          };
+          return recalculateRoomOccupancy(r, updatedBeds);
         }
         return r;
       })
     );
 
-    // Update student's profile room and bed
     setStudents((prev) =>
-      prev.map((s) => (s.id === studentId ? { ...s, hostel: targetHostelName, block: targetHostelName, room: roomId.replace(/^[a-z]+-/, ''), bed: String(bedId) } : s))
+      prev.map((s) =>
+        s.id === studentId
+          ? {
+              ...s,
+              hostel: targetHostelName || s.hostel,
+              block: targetHostelName || s.block,
+              floor: targetFloor,
+              room: targetRoomNumber,
+              bed: String(bedId),
+              roomStatus: 'Allocated'
+            }
+          : s
+      )
     );
 
-    addActivity(`Bed ${bedId} in Room ${roomId} allocated to ${targetStudent.name}`, 'room');
-    addToast(`Bed ${bedId} in Room ${roomId} allocated to ${targetStudent.name}.`);
+    addActivity(`Bed ${bedId} in Room ${targetRoomNumber} allocated to ${targetStudent.name}`, 'room', user?.name || 'Hostel Office');
+    addToast(`Bed ${bedId} in Room ${targetRoomNumber} allocated to ${targetStudent.name}.`);
   };
 
   const vacateBed = (roomId, bedId) => {
@@ -294,98 +449,198 @@ export const HostelProvider = ({ children }) => {
             }
             return b;
           });
-          const occupiedCount = updatedBeds.filter((b) => b.status === 'Occupied').length;
-          return {
-            ...r,
-            beds: updatedBeds,
-            occupied: occupiedCount,
-            available: r.capacity - occupiedCount,
-            status: occupiedCount === 0 ? 'Available' : 'Partially Occupied'
-          };
+          return recalculateRoomOccupancy(r, updatedBeds);
         }
         return r;
       })
     );
 
     if (vacatedResidentId) {
-      setStudents((prev) => prev.map((s) => (s.id === vacatedResidentId ? { ...s, room: null, bed: null } : s)));
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === vacatedResidentId
+            ? { ...s, room: null, bed: null, roomStatus: 'Room Not Allocated' }
+            : s
+        )
+      );
     }
 
-    addActivity(`Bed ${bedId} in Room ${roomId} vacated (${vacatedResidentName || 'Resident'})`, 'room');
+    addActivity(`Bed ${bedId} in Room ${roomId} vacated (${vacatedResidentName || 'Resident'})`, 'room', user?.name || 'Hostel Office');
     addToast(`Bed ${bedId} vacated successfully.`);
   };
 
   // 3. ATTENDANCE ACTIONS
   const updateAttendanceStatus = (studentId, newStatus) => {
-    setAttendance((prev) => prev.map((a) => (a.studentId === studentId ? { ...a, status: newStatus } : a)));
+    const nowTime = newStatus === 'Present'
+      ? new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : '--';
+    setAttendance((prev) =>
+      prev.map((a) => (a.studentId === studentId ? { ...a, status: newStatus, checkInTime: nowTime } : a))
+    );
     addToast(`Attendance status updated to ${newStatus}.`);
   };
 
   const markAllPresent = () => {
     setAttendance((prev) => prev.map((a) => ({ ...a, status: 'Present', checkInTime: '08:00 AM' })));
-    addActivity('All residents marked Present for today', 'attendance');
+    addActivity('All residents marked Present for today', 'attendance', user?.name || 'Warden');
     addToast('Marked all students as Present.');
   };
 
-  // 4. LEAVE REQUEST ACTIONS
+  // 4. DYNAMIC GATEPASS / LEAVE REQUEST ACTIONS
   const approveLeaveRequest = (leaveId, remarks = 'Approved by Hostel Warden') => {
+    const req = leaveRequests.find((l) => l.id === leaveId);
+    if (!req || req.status === 'Approved') return;
+
+    const reviewer = user?.name ? `${user.name} (${user.roleTitle || 'Warden'})` : 'Hostel Warden';
+    const finalRemarks = remarks?.trim() || 'Approved by Hostel Warden';
+
     setLeaveRequests((prev) =>
-      prev.map((l) => (l.id === leaveId ? { ...l, status: 'Approved', wardenRemarks: remarks } : l))
+      prev.map((l) =>
+        l.id === leaveId
+          ? {
+              ...l,
+              status: 'Approved',
+              wardenRemarks: finalRemarks,
+              reviewedBy: reviewer,
+              reviewedAt: new Date().toISOString(),
+            }
+          : l
+      )
     );
 
-    const req = leaveRequests.find((l) => l.id === leaveId);
-    if (req) {
-      setAttendance((prev) => prev.map((a) => (a.studentId === req.studentId ? { ...a, status: 'On Leave' } : a)));
-      addActivity(`Leave request approved for ${req.studentName}`, 'leave');
-      addNotification(
-        'Leave Approved',
-        `Your outstation leave pass from ${req.from} to ${req.to} has been approved by the warden.`,
-        'leave',
-        '/student/leave',
-        req.studentId
-      );
-    }
-    addToast('Leave request approved.');
+    setAttendance((prev) =>
+      prev.map((a) => (a.studentId === req.studentId ? { ...a, status: 'On Leave', checkInTime: '--' } : a))
+    );
+
+    addActivity(`Gatepass approved for ${req.studentName} (${req.id})`, 'leave', reviewer);
+    addNotification({
+      title: 'Gatepass Approved',
+      message: `Your gatepass #${req.id} (${formatDate(req.from)} to ${formatDate(req.to)}) was approved. ${finalRemarks}`,
+      type: 'leave',
+      routeKey: 'leave',
+      link: '/student/leave',
+      recipientRole: 'student',
+      recipientStudentId: req.studentId,
+      dedupeKey: `leave-decision-${req.id}-Approved`,
+    });
+    addToast(`Gatepass #${req.id} approved for ${req.studentName}.`);
   };
 
   const rejectLeaveRequest = (leaveId, remarks = 'Request declined by warden.') => {
-    setLeaveRequests((prev) =>
-      prev.map((l) => (l.id === leaveId ? { ...l, status: 'Rejected', wardenRemarks: remarks } : l))
-    );
     const req = leaveRequests.find((l) => l.id === leaveId);
-    if (req) {
-      addActivity(`Leave request declined for ${req.studentName}`, 'leave');
-      addNotification(
-        'Leave Declined',
-        `Your leave request was declined: ${remarks}`,
-        'leave',
-        '/student/leave',
-        req.studentId
-      );
-    }
-    addToast('Leave request declined.', 'error');
+    if (!req || req.status === 'Rejected') return;
+
+    const reviewer = user?.name ? `${user.name} (${user.roleTitle || 'Warden'})` : 'Hostel Warden';
+    const finalRemarks = remarks?.trim() || 'Request declined by warden.';
+
+    setLeaveRequests((prev) =>
+      prev.map((l) =>
+        l.id === leaveId
+          ? {
+              ...l,
+              status: 'Rejected',
+              wardenRemarks: finalRemarks,
+              reviewedBy: reviewer,
+              reviewedAt: new Date().toISOString(),
+            }
+          : l
+      )
+    );
+
+    addActivity(`Gatepass declined for ${req.studentName} (${req.id})`, 'leave', reviewer);
+    addNotification({
+      title: 'Gatepass Rejected',
+      message: `Your gatepass #${req.id} was declined: ${finalRemarks}`,
+      type: 'leave',
+      routeKey: 'leave',
+      link: '/student/leave',
+      recipientRole: 'student',
+      recipientStudentId: req.studentId,
+      dedupeKey: `leave-decision-${req.id}-Rejected`,
+    });
+    addToast(`Gatepass #${req.id} declined.`, 'error');
   };
 
   const addLeaveRequest = (leaveData) => {
+    const maxNum = leaveRequests.reduce((max, item) => {
+      const m = String(item.id || '').match(/(\d+)$/);
+      const num = m ? parseInt(m[1], 10) : 0;
+      return num > max ? num : max;
+    }, 100);
+    const newId = `LV-${new Date().getFullYear()}-${String(maxNum + 1).padStart(3, '0')}`;
     const newRequest = {
       ...leaveData,
-      id: `LV-${new Date().getFullYear()}-${String(leaveRequests.length + 1).padStart(3, '0')}`,
-      appliedOn: new Date().toLocaleDateString('en-GB'),
+      id: newId,
+      appliedOn: new Date().toLocaleString('en-GB', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      }),
+      appliedAt: new Date().toISOString(),
       status: 'Pending',
-      wardenRemarks: ''
+      wardenRemarks: '',
+      reviewedBy: '',
+      reviewedAt: '',
     };
+
     setLeaveRequests((prev) => [newRequest, ...prev]);
-    addActivity(`Leave request submitted by ${newRequest.studentName}`, 'leave');
-    addNotification('New Leave Application', `${newRequest.studentName} applied for leave (${newRequest.duration}).`, 'leave', '/warden/leave');
-    addToast('Leave application submitted for approval.');
+    addActivity(`Gatepass application submitted by ${newRequest.studentName} (${newId})`, 'leave', newRequest.studentName);
+    addNotification({
+      title: 'New Gatepass Application',
+      message: `${newRequest.studentName} (${newRequest.hostel || 'Hostel'} Room ${newRequest.room}) requested leave from ${formatDate(newRequest.from)} ${formatTime12h(newRequest.departureTime)} to ${formatDate(newRequest.to)} ${formatTime12h(newRequest.returnTime)}.`,
+      type: 'leave',
+      routeKey: 'leave',
+      link: '/warden/leave',
+      recipientRole: 'staff',
+      recipientStudentId: null,
+      dedupeKey: `leave-submitted-${newId}`,
+    });
+    addToast('Gatepass application submitted for warden approval.');
     return newRequest;
+  };
+
+  const updateLeaveRequest = (leaveId, updatedData) => {
+    const existing = leaveRequests.find((l) => l.id === leaveId);
+    if (!existing) return null;
+    if (existing.status !== 'Pending') {
+      addToast('Approved or rejected gatepass applications cannot be modified.', 'error');
+      return null;
+    }
+
+    const updatedRecord = {
+      ...existing,
+      ...updatedData,
+      id: existing.id,
+      status: 'Pending',
+      updatedAt: new Date().toISOString(),
+    };
+
+    setLeaveRequests((prev) =>
+      prev.map((l) => (l.id === leaveId ? updatedRecord : l))
+    );
+    addActivity(`Gatepass application updated by ${updatedRecord.studentName} (${leaveId})`, 'leave', updatedRecord.studentName);
+    addNotification({
+      title: 'Gatepass Application Updated',
+      message: `${updatedRecord.studentName} updated gatepass #${leaveId} (${formatDate(updatedRecord.from)} ${formatTime12h(updatedRecord.departureTime)} → ${formatDate(updatedRecord.to)} ${formatTime12h(updatedRecord.returnTime)}).`,
+      type: 'leave',
+      routeKey: 'leave',
+      link: '/warden/leave',
+      recipientRole: 'staff',
+      recipientStudentId: null,
+    });
+    addToast('Gatepass application updated.');
+    return updatedRecord;
   };
 
   // 5. COMPLAINTS & MAINTENANCE ACTIONS
   const addComplaint = (complaintData) => {
+    const newId = `RM-${1025 + complaints.length}`;
     const newComplaint = {
       ...complaintData,
-      id: `RM-${1024 + complaints.length + 1}`,
+      id: newId,
       createdDate: 'Just now',
       status: 'Open',
       resolutionNotes: '',
@@ -399,19 +654,28 @@ export const HostelProvider = ({ children }) => {
     };
 
     setComplaints((prev) => [newComplaint, ...prev]);
-    addActivity(`New issue reported: ${newComplaint.title} (${newComplaint.hostel || 'Hostel'} Room ${newComplaint.room})`, 'complaint');
-    addNotification('New Issue Reported', `${newComplaint.studentName} reported: ${newComplaint.title} (Room ${newComplaint.room})`, 'complaint', '/warden/complaints');
+    addActivity(`New issue reported: ${newComplaint.title} (${newComplaint.hostel || 'Hostel'} Room ${newComplaint.room})`, 'complaint', newComplaint.studentName);
+    addNotification({
+      title: 'New Maintenance Complaint',
+      message: `${newComplaint.studentName} (Room ${newComplaint.room}) reported: ${newComplaint.title}`,
+      type: 'complaint',
+      routeKey: 'complaints',
+      link: '/warden/complaints',
+      recipientRole: 'staff',
+      recipientStudentId: null,
+      dedupeKey: `complaint-submitted-${newId}`,
+    });
     addToast('Your issue has been submitted.');
     return newComplaint;
   };
 
   const updateComplaintStatus = (complaintId, newStatus, assignedStaff = '', notes = '') => {
-    let targetComplaint = null;
+    const targetComplaint = complaints.find((c) => c.id === complaintId);
+    if (!targetComplaint) return;
 
     setComplaints((prev) =>
       prev.map((c) => {
         if (c.id === complaintId) {
-          targetComplaint = c;
           const updatedTimeline = [...(c.timeline || [])];
           let message = `Status updated to ${newStatus}.`;
           if (newStatus === 'In Progress') {
@@ -439,31 +703,52 @@ export const HostelProvider = ({ children }) => {
       })
     );
 
-    if (targetComplaint) {
-      if (newStatus === 'In Progress') {
-        addNotification(
-          'Issue Updated',
-          'Your maintenance request is now being handled.',
-          'complaint',
-          '/student/complaints',
-          targetComplaint.studentId
-        );
-      } else if (newStatus === 'Resolved') {
-        addNotification(
-          'Issue Resolved',
-          'Your maintenance request has been resolved.',
-          'complaint',
-          '/student/complaints',
-          targetComplaint.studentId
-        );
-      }
+    if (newStatus === 'In Progress' || newStatus === 'Resolved') {
+      addNotification({
+        title: newStatus === 'Resolved' ? 'Maintenance Issue Resolved' : 'Maintenance Request Updated',
+        message:
+          newStatus === 'Resolved'
+            ? `Your ticket #${targetComplaint.id} (${targetComplaint.title}) has been resolved.`
+            : `Your ticket #${targetComplaint.id} is now In Progress (${assignedStaff || targetComplaint.assignedStaff || 'Technician'}).`,
+        type: 'complaint',
+        routeKey: 'complaints',
+        link: '/student/complaints',
+        recipientRole: 'student',
+        recipientStudentId: targetComplaint.studentId,
+      });
     }
 
-    addActivity(`Complaint #${complaintId} marked as ${newStatus}`, 'complaint');
+    addActivity(`Complaint #${complaintId} marked as ${newStatus}`, 'complaint', user?.name || 'Hostel Office');
     addToast(`Complaint marked as ${newStatus}.`);
   };
 
-  // 6. MESS MENU ACTIONS (4 Meal Times: Breakfast, Lunch, Evening Snacks, Dinner)
+  // 6. MESS MENU ACTIONS
+  const updateWeeklyDayMenu = (day, dayMeals) => {
+    setMess((prev) => ({
+      ...prev,
+      weeklyMenu: {
+        ...prev.weeklyMenu,
+        [day]: {
+          ...prev.weeklyMenu[day],
+          ...dayMeals,
+        },
+      },
+    }));
+
+    addNotification({
+      title: 'Mess Menu Updated',
+      message: `${day} dining hall menu has been updated by the hostel warden.`,
+      type: 'mess',
+      routeKey: 'mess',
+      link: '/student/mess',
+      recipientRole: 'student',
+      recipientStudentId: null,
+    });
+
+    addActivity(`Mess menu updated for ${day}`, 'mess', user?.name || 'Warden');
+    addToast(`${day} mess menu updated.`);
+  };
+
   const updateWeeklyMeal = (day, mealKey, value) => {
     setMess((prev) => ({
       ...prev,
@@ -477,16 +762,17 @@ export const HostelProvider = ({ children }) => {
     }));
 
     const readableMeal = mealKey === 'snacks' ? 'evening snacks' : mealKey;
+    addNotification({
+      title: 'Mess Menu Updated',
+      message: `${day} ${readableMeal} menu has been updated.`,
+      type: 'mess',
+      routeKey: 'mess',
+      link: '/student/mess',
+      recipientRole: 'student',
+      recipientStudentId: null,
+    });
 
-    // Student notification
-    addNotification(
-      'Mess Menu Updated',
-      `${day} ${readableMeal} menu has been updated.`,
-      'mess',
-      '/student/mess'
-    );
-
-    addActivity(`Mess menu updated for ${day} ${readableMeal}`, 'mess', 'Neha Sharma (Warden)');
+    addActivity(`Mess menu updated for ${day} ${readableMeal}`, 'mess', user?.name || 'Warden');
     addToast(`${day} ${readableMeal} menu updated.`);
   };
 
@@ -504,13 +790,16 @@ export const HostelProvider = ({ children }) => {
     }));
 
     const readableMeal = mealKey === 'snacks' ? 'evening snacks' : mealKey;
-    addNotification(
-      'Mess Menu Updated',
-      `Today's ${readableMeal} menu has been updated.`,
-      'mess',
-      '/student/mess'
-    );
-    addActivity(`Today's ${readableMeal} menu updated`, 'mess');
+    addNotification({
+      title: 'Today’s Mess Menu Updated',
+      message: `Today's ${readableMeal} menu has been updated.`,
+      type: 'mess',
+      routeKey: 'mess',
+      link: '/student/mess',
+      recipientRole: 'student',
+      recipientStudentId: null,
+    });
+    addActivity(`Today's ${readableMeal} menu updated`, 'mess', user?.name || 'Warden');
     addToast(`Today's ${readableMeal} menu updated.`);
   };
 
@@ -527,23 +816,88 @@ export const HostelProvider = ({ children }) => {
     addToast('Thank you! Your mess dining feedback has been recorded.');
   };
 
-  // 7. PAYMENTS ACTIONS
+  // 7. DYNAMIC FEE TRACKING & REMINDER ACTIONS (Warden-managed ledger; no student online checkout)
+  const updatePaymentRecord = (paymentId, updates) => {
+    const target = payments.find((p) => p.id === paymentId);
+    if (!target) return;
+
+    const todayStr = getLocalTodayIso();
+    const prevPaid = Number(target.amountPaid) || 0;
+    const nextAmount = updates.amount !== undefined ? Math.max(0, Number(updates.amount)) : Number(target.amount);
+    const nextPaid = updates.amountPaid !== undefined ? Math.min(nextAmount, Math.max(0, Number(updates.amountPaid))) : prevPaid;
+    const nextBalance = Math.max(0, nextAmount - nextPaid);
+    const nextStatus =
+      nextBalance === 0
+        ? 'Paid'
+        : nextPaid > 0
+        ? 'Partially Paid'
+        : updates.status || 'Pending';
+
+    const paidDelta = nextPaid - prevPaid;
+    const existingHistory = Array.isArray(target.paymentHistory) ? target.paymentHistory : [];
+    const nextHistory =
+      paidDelta > 0
+        ? [
+            {
+              id: `TXN-${Date.now().toString().slice(-7)}`,
+              date: todayStr,
+              amount: paidDelta,
+              method: updates.paymentMethod || 'Hostel Office Record',
+              recordedBy: user?.name || 'Hostel Warden',
+              note: updates.note || (nextBalance === 0 ? 'Balance cleared in full' : 'Installment recorded by warden'),
+            },
+            ...existingHistory,
+          ]
+        : existingHistory;
+
+    const updatedPayments = payments.map((p) => {
+      if (p.id !== paymentId) return p;
+      return {
+        ...p,
+        ...updates,
+        amount: nextAmount,
+        amountPaid: nextPaid,
+        balance: nextBalance,
+        status: nextStatus,
+        paymentDate: paidDelta > 0 ? todayStr : (nextPaid === 0 ? null : p.paymentDate),
+        paymentMethod: updates.paymentMethod || p.paymentMethod,
+        paymentHistory: nextHistory,
+      };
+    });
+
+    setPayments(updatedPayments);
+    syncStudentFeeStatus(target.studentId, updatedPayments);
+
+    addActivity(`Fee record updated for ${target.studentName} (${target.id})`, 'payment', user?.name || 'Hostel Warden');
+    addNotification({
+      title: 'Fee Account Updated',
+      message: `Your fee record (${target.feeType}) was updated by the Hostel Warden. Pending balance: ${formatCurrency(nextBalance)}${updates.dueDate || target.dueDate ? `, Due: ${formatDate(updates.dueDate || target.dueDate)}` : ''}.`,
+      type: 'payment',
+      routeKey: 'payments',
+      link: '/student/payments',
+      recipientRole: 'student',
+      recipientStudentId: target.studentId,
+    });
+    addToast(`Updated fee ledger for ${target.studentName}.`);
+  };
+
   const updatePaymentStatus = (paymentId, newStatus) => {
-    setPayments((prev) =>
-      prev.map((p) => {
-        if (p.id === paymentId) {
-          return {
-            ...p,
-            status: newStatus,
-            paymentDate: newStatus === 'Paid' ? new Date().toISOString().split('T')[0] : p.paymentDate,
-            transactionId: newStatus === 'Paid' && !p.transactionId ? `TXN-UPI-${Math.floor(1000000 + Math.random() * 9000000)}` : p.transactionId,
-            paymentMethod: newStatus === 'Paid' && !p.paymentMethod ? 'Online UPI' : p.paymentMethod
-          };
-        }
-        return p;
-      })
-    );
-    addToast(`Payment status updated to ${newStatus}.`);
+    const target = payments.find((p) => p.id === paymentId);
+    if (!target) return;
+
+    if (newStatus === 'Paid') {
+      updatePaymentRecord(paymentId, {
+        amountPaid: target.amount,
+        status: 'Paid',
+        note: 'Marked Paid by Hostel Warden',
+      });
+      return;
+    }
+
+    updatePaymentRecord(paymentId, {
+      status: newStatus,
+      amountPaid: newStatus === 'Pending' ? 0 : target.amountPaid,
+    });
   };
 
   // 8. NOTICES ACTIONS
@@ -552,11 +906,19 @@ export const HostelProvider = ({ children }) => {
       ...noticeData,
       id: `NOT-${new Date().getFullYear()}-${String(notices.length + 1).padStart(2, '0')}`,
       publishDate: new Date().toISOString().split('T')[0],
-      author: noticeData.author || "Hostel Administration"
+      author: noticeData.author || user?.name || "Hostel Administration"
     };
     setNotices((prev) => [newNotice, ...prev]);
-    addActivity(`New notice published: ${newNotice.title}`, 'notice');
-    addNotification('New Notice Published', newNotice.title, 'notice', '/student/notices');
+    addActivity(`New notice published: ${newNotice.title}`, 'notice', newNotice.author);
+    addNotification({
+      title: 'New Hostel Notice',
+      message: `${newNotice.title} (${newNotice.priority})`,
+      type: 'notice',
+      routeKey: 'notices',
+      link: '/student/notices',
+      recipientRole: newNotice.audience === 'Staff' ? 'staff' : 'all',
+      recipientStudentId: null,
+    });
     addToast('Notice published to hostel notice board.');
   };
 
@@ -578,7 +940,7 @@ export const HostelProvider = ({ children }) => {
       assignedTasks: 0,
       status: staffData.status || 'Active',
       joiningDate: staffData.joiningDate || new Date().toISOString().split('T')[0],
-      avatar: staffData.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80'
+      avatar: staffData.avatar || null
     };
     setStaff((prev) => [newStaff, ...prev]);
     addToast(`Staff member ${newStaff.name} added.`);
@@ -595,14 +957,21 @@ export const HostelProvider = ({ children }) => {
   };
 
   // 10. NOTIFICATION ACTIONS
-  const markNotificationAsRead = (id) => {
+  const markNotificationAsRead = useCallback((id) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
-  };
+  }, []);
 
-  const markAllNotificationsAsRead = () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    addToast('All notifications marked as read.');
-  };
+  const markAllNotificationsAsRead = useCallback((targetIds = null) => {
+    setNotifications((prev) =>
+      prev.map((n) => {
+        if (Array.isArray(targetIds)) {
+          return targetIds.includes(n.id) ? { ...n, read: true } : n;
+        }
+        return { ...n, read: true };
+      })
+    );
+    addToast('Notifications marked as read.');
+  }, [addToast]);
 
   // 11. SETTINGS & RESET
   const updateSettings = (newSettings) => {
@@ -639,55 +1008,82 @@ export const HostelProvider = ({ children }) => {
     });
   }, [students, rooms, payments, complaints, attendance, leaveRequests]);
 
+  const contextValue = useMemo(
+    () => ({
+      darkMode,
+      toggleDarkMode,
+      students,
+      rooms,
+      hostels: HOSTEL_BUILDINGS,
+      attendance,
+      weeklyAttendanceTrend,
+      leaveRequests,
+      complaints,
+      payments,
+      staff,
+      notices,
+      mess,
+      notifications,
+      activityTimeline,
+      settings,
+      metrics,
+      // Actions
+      addStudent,
+      updateStudent,
+      deleteStudent,
+      allocateBed,
+      vacateBed,
+      updateAttendanceStatus,
+      markAllPresent,
+      approveLeaveRequest,
+      rejectLeaveRequest,
+      addLeaveRequest,
+      updateLeaveRequest,
+      applyLeaveRequest: addLeaveRequest,
+      addComplaint,
+      updateComplaintStatus,
+      updateWeeklyMeal,
+      updateWeeklyDayMenu,
+      updateTodayMeal,
+      addMessFeedback,
+      updatePaymentRecord,
+      updatePaymentStatus,
+      addNotice,
+      updateNotice,
+      deleteNotice,
+      addStaff,
+      updateStaff,
+      deleteStaff,
+      markNotificationAsRead,
+      markAllNotificationsAsRead,
+      updateSettings,
+      resetToDemoData,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      darkMode,
+      toggleDarkMode,
+      students,
+      rooms,
+      attendance,
+      leaveRequests,
+      complaints,
+      payments,
+      staff,
+      notices,
+      mess,
+      notifications,
+      activityTimeline,
+      settings,
+      metrics,
+      markNotificationAsRead,
+      markAllNotificationsAsRead,
+      user?.name,
+    ]
+  );
+
   return (
-    <HostelContext.Provider
-      value={{
-        darkMode,
-        toggleDarkMode,
-        students,
-        rooms,
-        hostels: HOSTEL_BUILDINGS,
-        attendance,
-        weeklyAttendanceTrend,
-        leaveRequests,
-        complaints,
-        payments,
-        staff,
-        notices,
-        mess,
-        notifications,
-        activityTimeline,
-        settings,
-        metrics,
-        // Actions
-        addStudent,
-        updateStudent,
-        deleteStudent,
-        allocateBed,
-        vacateBed,
-        updateAttendanceStatus,
-        markAllPresent,
-        approveLeaveRequest,
-        rejectLeaveRequest,
-        addLeaveRequest,
-        addComplaint,
-        updateComplaintStatus,
-        updateWeeklyMeal,
-        updateTodayMeal,
-        addMessFeedback,
-        updatePaymentStatus,
-        addNotice,
-        updateNotice,
-        deleteNotice,
-        addStaff,
-        updateStaff,
-        deleteStaff,
-        markNotificationAsRead,
-        markAllNotificationsAsRead,
-        updateSettings,
-        resetToDemoData
-      }}
-    >
+    <HostelContext.Provider value={contextValue}>
       {children}
     </HostelContext.Provider>
   );

@@ -4,40 +4,75 @@ import { useAuth } from '../../context/AuthContext';
 import { Modal } from '../common/Modal';
 import { COMPLAINT_CATEGORIES, COMPLAINT_PRIORITIES } from '../../data/complaints';
 
+const INITIAL_COMPLAINT = {
+  title: '',
+  description: '',
+  category: 'AC / Fan',
+  priority: 'High',
+};
+
 export const AddComplaintModal = ({ isOpen, onClose }) => {
-  const { user } = useAuth();
-  const { addComplaint } = useHostel();
+  const { user, role } = useAuth();
+  const { students, addComplaint } = useHostel();
 
-  const studentHostel = user?.hostel || 'Rose Hostel';
-  const studentFloor = user?.floor || 2;
-  const studentRoom = user?.room || '203';
-  const roomDisplay = `${studentHostel} · Floor ${studentFloor} · Room ${studentRoom}`;
+  const studentId = user?.studentId || user?.id || '';
+  const liveStudent =
+    role === 'student'
+      ? students.find((s) => s.id === studentId) || user
+      : user;
 
-  const [formData, setFormData] = useState({
-    title: '',
-    description: '',
-    category: 'AC / Fan',
-    priority: 'High',
-  });
+  const hasRoom = Boolean(liveStudent?.room);
+  const studentHostel = hasRoom ? (liveStudent?.hostel || 'Hostel') : 'Hostel Campus';
+  const studentFloor = liveStudent?.floor || 1;
+  const studentRoom = hasRoom ? String(liveStudent.room) : 'Not Allocated';
+  const roomDisplay = hasRoom
+    ? `${studentHostel} · Floor ${studentFloor} · Room ${studentRoom}`
+    : 'Room Not Allocated (General / Common Area)';
+
+  const [formData, setFormData] = useState(INITIAL_COMPLAINT);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handleFieldChange = (field, value) => {
+    setFormData((prev) => ({ ...prev, [field]: value }));
+    if (errorMsg) setErrorMsg('');
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    addComplaint({
-      ...formData,
-      studentName: user?.name || 'Rahul Sharma',
-      studentId: user?.studentId || user?.id || 'ST1024',
-      hostel: studentHostel,
-      floor: studentFloor,
-      room: studentRoom,
-    });
+    if (isSubmitting) return;
 
-    setFormData({
-      title: '',
-      description: '',
-      category: 'AC / Fan',
-      priority: 'High',
-    });
-    onClose();
+    const trimmedTitle = formData.title.trim();
+    const trimmedDesc = formData.description.trim();
+
+    if (trimmedTitle.length < 4) {
+      setErrorMsg('Please enter an issue title (at least 4 characters).');
+      return;
+    }
+    if (trimmedDesc.length < 10) {
+      setErrorMsg('Please describe the problem in at least 10 characters.');
+      return;
+    }
+
+    setErrorMsg('');
+    setIsSubmitting(true);
+    try {
+      addComplaint({
+        ...formData,
+        title: trimmedTitle,
+        description: trimmedDesc,
+        studentName: liveStudent?.name || user?.name || 'Resident',
+        studentId: role === 'student' ? studentId : (user?.id || 'WRD'),
+        hostel: studentHostel,
+        floor: studentFloor,
+        room: studentRoom,
+      });
+
+      setFormData(INITIAL_COMPLAINT);
+      onClose();
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -46,15 +81,22 @@ export const AddComplaintModal = ({ isOpen, onClose }) => {
       onClose={onClose}
       title="Report an Issue"
       subtitle="Submit a maintenance or room repair ticket"
-      size="md"
+      maxWidth="max-w-md"
     >
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+      <form onSubmit={handleSubmit} className="space-y-4 text-xs" noValidate>
+        {errorMsg && (
+          <div className="p-3 rounded-xl bg-[#F1DDDD] text-[#9A5D64] font-medium border border-[#EAD9D5]" role="alert">
+            {errorMsg}
+          </div>
+        )}
+
         {/* Assigned Room (Auto-filled) */}
         <div>
-          <label className="block font-semibold text-[#443631] mb-1">
+          <label htmlFor="complaint-room" className="block font-semibold text-[#443631] mb-1">
             Room Location (Auto-detected)
           </label>
           <input
+            id="complaint-room"
             type="text"
             disabled
             className="w-full px-3.5 py-2.5 rounded-[11px] border border-[#EEE4DD] bg-[#FAF5F1] text-[#756963] font-medium cursor-not-allowed"
@@ -64,29 +106,31 @@ export const AddComplaintModal = ({ isOpen, onClose }) => {
 
         {/* Issue Title */}
         <div>
-          <label className="block font-semibold text-[#443631] mb-1">
+          <label htmlFor="complaint-title" className="block font-semibold text-[#443631] mb-1">
             Issue Title
           </label>
           <input
+            id="complaint-title"
             type="text"
             required
             placeholder="e.g. AC not working"
             className="w-full px-3.5 py-2.5 rounded-[11px] border border-[#EADFD8] bg-white text-[#51433E] placeholder-[#A0928C] focus:outline-none focus:border-[#8D5961]"
             value={formData.title}
-            onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+            onChange={(e) => handleFieldChange('title', e.target.value)}
           />
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {/* Category */}
           <div>
-            <label className="block font-semibold text-[#443631] mb-1">
+            <label htmlFor="complaint-category" className="block font-semibold text-[#443631] mb-1">
               Category
             </label>
             <select
+              id="complaint-category"
               className="w-full px-3 py-2.5 rounded-[11px] border border-[#EADFD8] bg-white text-[#51433E] focus:outline-none focus:border-[#8D5961]"
               value={formData.category}
-              onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+              onChange={(e) => handleFieldChange('category', e.target.value)}
             >
               {COMPLAINT_CATEGORIES.map((cat) => (
                 <option key={cat} value={cat}>{cat}</option>
@@ -96,13 +140,14 @@ export const AddComplaintModal = ({ isOpen, onClose }) => {
 
           {/* Priority */}
           <div>
-            <label className="block font-semibold text-[#443631] mb-1">
+            <label htmlFor="complaint-priority" className="block font-semibold text-[#443631] mb-1">
               Priority
             </label>
             <select
+              id="complaint-priority"
               className="w-full px-3 py-2.5 rounded-[11px] border border-[#EADFD8] bg-white text-[#51433E] focus:outline-none focus:border-[#8D5961]"
               value={formData.priority}
-              onChange={(e) => setFormData({ ...formData, priority: e.target.value })}
+              onChange={(e) => handleFieldChange('priority', e.target.value)}
             >
               {COMPLAINT_PRIORITIES.map((pri) => (
                 <option key={pri} value={pri}>{pri}</option>
@@ -113,16 +158,17 @@ export const AddComplaintModal = ({ isOpen, onClose }) => {
 
         {/* Detailed Description */}
         <div>
-          <label className="block font-semibold text-[#443631] mb-1">
+          <label htmlFor="complaint-description" className="block font-semibold text-[#443631] mb-1">
             Description
           </label>
           <textarea
+            id="complaint-description"
             rows={3}
             required
             placeholder="Explain what is wrong (e.g. AC is not cooling properly since last night)..."
             className="w-full px-3.5 py-2.5 rounded-[11px] border border-[#EADFD8] bg-white text-[#51433E] placeholder-[#A0928C] focus:outline-none focus:border-[#8D5961]"
             value={formData.description}
-            onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+            onChange={(e) => handleFieldChange('description', e.target.value)}
           />
         </div>
 
@@ -137,9 +183,10 @@ export const AddComplaintModal = ({ isOpen, onClose }) => {
           </button>
           <button
             type="submit"
-            className="btn-primary shadow-subtle"
+            disabled={isSubmitting}
+            className="btn-primary shadow-subtle disabled:opacity-60"
           >
-            Submit Issue
+            {isSubmitting ? 'Submitting...' : 'Submit Issue'}
           </button>
         </div>
       </form>

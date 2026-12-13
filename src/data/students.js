@@ -54,8 +54,8 @@ const createSeededRandom = (seed) => {
 };
 
 /**
- * Generates full student population matching 4 hostels, 7 floors, 10 rooms per floor.
- * Total approx ~970+ students with exact seed profiles.
+ * Generates 180 demo residents per hostel (720 total), distributed across all 7 floors with varied room occupancy.
+ * Each hostel has 245 beds, so every room is occupied while three beds remain available.
  */
 export const generateAllStudents = () => {
   const students = [];
@@ -394,6 +394,15 @@ export const generateAllStudents = () => {
   };
 
   let globalIdCounter = 1001;
+  // Keep occupancy realistic: 180 residents across 245 beds per hostel.
+  // This creates a visible mix of partially occupied and full rooms on every floor.
+  const DEMO_RESIDENTS_PER_HOSTEL = 180;
+  const reservedVacancies = {
+    ROSE: new Set(["ROSE-2-203-4", "ROSE-1-101-3", "ROSE-1-101-4"]),
+    MAPLE: new Set(["MAPLE-1-102-4", "MAPLE-6-610-2", "MAPLE-7-710-2"]),
+    NIGHTINGALE: new Set(["NIGHTINGALE-5-510-2", "NIGHTINGALE-6-610-2", "NIGHTINGALE-7-710-2"]),
+    BLOOM: new Set(["BLOOM-5-510-2", "BLOOM-6-610-2", "BLOOM-7-710-2"]),
+  };
 
   HOSTEL_BUILDINGS.forEach((hostel) => {
     const isFemaleHostel = hostel.id === "MAPLE";
@@ -420,90 +429,128 @@ export const generateAllStudents = () => {
       }
     });
 
-    // 2. Fill rooms on floors 1, 2, ... with synthetic students until hostel has exactly 62 residents
-    for (let floor = 1; floor <= 7 && hostelStudents.length < 62; floor++) {
-      for (let roomIdx = 1; roomIdx <= 10 && hostelStudents.length < 62; roomIdx++) {
+    // 2. Ensure every room has at least one resident, then distribute the
+    // remaining residents across all floors and rooms to create realistic,
+    // varied occupancy (some rooms have 1-2 residents, others are full).
+    const allRoomSlots = [];
+    const firstResidentPerRoom = [];
+    const roomsAlreadySeeded = new Set(
+      hostelStudents.map((student) => `${student.floor}-${student.room}`)
+    );
+
+    for (let floor = 1; floor <= 7; floor++) {
+      for (let roomIdx = 1; roomIdx <= 10; roomIdx++) {
         const roomNum = `${floor}${String(roomIdx).padStart(2, '0')}`;
         const { roomType, capacity } = getRoomTypeAndCapacity(roomIdx);
+        const roomKey = `${floor}-${roomNum}`;
 
-        for (let b = 1; b <= capacity && hostelStudents.length < 62; b++) {
+        for (let b = 1; b <= capacity; b++) {
           const bedKey = `${hostel.id}-${floor}-${roomNum}-${b}`;
-          // Check if this bed is already occupied by a special seed
-          if (specialSeeds[bedKey]) {
-            continue;
+          if (specialSeeds[bedKey] || reservedVacancies[hostel.id]?.has(bedKey)) continue;
+          const slot = { floor, roomIdx, roomNum, roomType, b, bedKey, roomKey };
+          allRoomSlots.push(slot);
+
+          if (!roomsAlreadySeeded.has(roomKey) && b === 1) {
+            firstResidentPerRoom.push(slot);
           }
-
-          // Leave specific beds intentionally available for realistic room vacancy:
-          if (hostel.id === "ROSE" && floor === 2 && roomNum === "203" && b === 4) continue;
-          if (hostel.id === "ROSE" && floor === 1 && roomNum === "101" && (b === 3 || b === 4)) continue;
-          if (hostel.id === "MAPLE" && floor === 1 && roomNum === "102" && b === 4) continue;
-
-          while (
-            globalIdCounter === 1024 ||
-            globalIdCounter === 1025 ||
-            globalIdCounter === 1026 ||
-            globalIdCounter === 1027 ||
-            globalIdCounter === 1029 ||
-            globalIdCounter === 1031 ||
-            globalIdCounter === 1033 ||
-            globalIdCounter === 1035 ||
-            globalIdCounter === 1039 ||
-            globalIdCounter === 1042 ||
-            globalIdCounter === 1043 ||
-            globalIdCounter === 1046 ||
-            globalIdCounter === 1055 ||
-            globalIdCounter === 1011 ||
-            globalIdCounter === 1012 ||
-            globalIdCounter === 1013
-          ) {
-            globalIdCounter++;
-          }
-
-          const studentId = `ST${globalIdCounter++}`;
-          const isFemale = isFemaleHostel;
-          const firstNamesList = isFemale ? femaleFirstNames : maleFirstNames;
-          const firstName = firstNamesList[Math.floor(rng() * firstNamesList.length)];
-          const lastName = lastNames[Math.floor(rng() * lastNames.length)];
-          const fullName = `${firstName} ${lastName}`;
-
-          const courseObj = courseOptions[Math.floor(rng() * courseOptions.length)];
-          const year = years[Math.min(years.length - 1, Math.floor(rng() * years.length))];
-          const feeStatus = feeStatuses[Math.floor(rng() * feeStatuses.length)];
-          const attendanceRate = Math.floor(82 + rng() * 17);
-          const guardianRel = guardianRelations[Math.floor(rng() * guardianRelations.length)];
-          const guardianName = `${guardianRel === "Mother" ? femaleFirstNames[Math.floor(rng() * femaleFirstNames.length)] : maleFirstNames[Math.floor(rng() * maleFirstNames.length)]} ${lastName}`;
-          const admissionYear = 2026 - (years.indexOf(year) + 1);
-
-          hostelStudents.push({
-            id: studentId,
-            name: fullName,
-            email: `${firstName.toLowerCase()}.${lastName.toLowerCase()}${Math.floor(rng() * 90 + 10)}@college.edu`,
-            phone: `+91 ${Math.floor(90000 + rng() * 9999)} ${Math.floor(10000 + rng() * 89999)}`,
-            gender: isFemale ? "Female" : "Male",
-            dob: `${2005 - years.indexOf(year)}-${String(Math.floor(rng() * 12 + 1)).padStart(2, '0')}-${String(Math.floor(rng() * 28 + 1)).padStart(2, '0')}`,
-            course: courseObj.course,
-            department: courseObj.dept,
-            year,
-            collegeId: `${courseObj.prefix}${admissionYear}-${studentId.slice(2)}`,
-            hostel: hostel.name,
-            hostelId: hostel.id,
-            block: hostel.name,
-            floor,
-            room: roomNum,
-            bed: String(b),
-            roomType,
-            admissionDate: `${admissionYear}-08-01`,
-            guardianName,
-            guardianPhone: `+91 ${Math.floor(90000 + rng() * 9999)} ${Math.floor(10000 + rng() * 89999)}`,
-            guardianRelation: guardianRel,
-            attendance: attendanceRate,
-            feeStatus,
-            status: "Active",
-            avatar: null,
-            bio: `Enrolled in ${courseObj.course}. Resident in ${hostel.name} Room ${roomNum}.`
-          });
         }
       }
+    }
+
+    // Deterministically shuffle the remaining beds so the same demo dataset
+    // is generated on every refresh, without filling floors sequentially.
+    const allocationSeed = hostel.id.split('').reduce((value, char) => value + char.charCodeAt(0), 0) + 731;
+    const allocationRandom = createSeededRandom(allocationSeed);
+    const firstSlotKeys = new Set(firstResidentPerRoom.map((slot) => slot.bedKey));
+    const remainingSlots = allRoomSlots.filter((slot) => !firstSlotKeys.has(slot.bedKey));
+
+    for (let i = remainingSlots.length - 1; i > 0; i--) {
+      const j = Math.floor(allocationRandom() * (i + 1));
+      [remainingSlots[i], remainingSlots[j]] = [remainingSlots[j], remainingSlots[i]];
+    }
+
+    const candidateBeds = [...firstResidentPerRoom, ...remainingSlots];
+
+    for (const slot of candidateBeds) {
+      if (hostelStudents.length >= DEMO_RESIDENTS_PER_HOSTEL) break;
+
+      const { floor, roomNum, roomType, b } = slot;
+      const bedKey = `${hostel.id}-${floor}-${roomNum}-${b}`;
+
+      // Special residents are already inserted above.
+      if (specialSeeds[bedKey]) continue;
+
+      // Preserve three specific vacancies per hostel for predictable allocation demos.
+      if (reservedVacancies[hostel.id]?.has(bedKey)) continue;
+
+      while (
+        globalIdCounter === 1024 ||
+        globalIdCounter === 1025 ||
+        globalIdCounter === 1026 ||
+        globalIdCounter === 1027 ||
+        globalIdCounter === 1029 ||
+        globalIdCounter === 1031 ||
+        globalIdCounter === 1033 ||
+        globalIdCounter === 1035 ||
+        globalIdCounter === 1039 ||
+        globalIdCounter === 1042 ||
+        globalIdCounter === 1043 ||
+        globalIdCounter === 1046 ||
+        globalIdCounter === 1055 ||
+        globalIdCounter === 1011 ||
+        globalIdCounter === 1012 ||
+        globalIdCounter === 1013
+      ) {
+        globalIdCounter++;
+      }
+
+      const studentId = `ST${globalIdCounter++}`;
+      const isFemale = isFemaleHostel;
+      const firstNamesList = isFemale ? femaleFirstNames : maleFirstNames;
+      const firstName = firstNamesList[Math.floor(rng() * firstNamesList.length)];
+      const lastName = lastNames[Math.floor(rng() * lastNames.length)];
+      const fullName = `${firstName} ${lastName}`;
+
+      const courseObj = courseOptions[Math.floor(rng() * courseOptions.length)];
+      const year = years[Math.min(years.length - 1, Math.floor(rng() * years.length))];
+      const feeStatus = feeStatuses[Math.floor(rng() * feeStatuses.length)];
+      const attendanceRate = Math.floor(82 + rng() * 17);
+      const guardianRel = guardianRelations[Math.floor(rng() * guardianRelations.length)];
+      const guardianName = `${guardianRel === "Mother" ? femaleFirstNames[Math.floor(rng() * femaleFirstNames.length)] : maleFirstNames[Math.floor(rng() * maleFirstNames.length)]} ${lastName}`;
+      const admissionYear = 2026 - (years.indexOf(year) + 1);
+
+      hostelStudents.push({
+        id: studentId,
+        name: fullName,
+        email: `${firstName.toLowerCase()}.${lastName.toLowerCase()}${Math.floor(rng() * 90 + 10)}@college.edu`,
+        phone: `+91 ${Math.floor(90000 + rng() * 9999)} ${Math.floor(10000 + rng() * 89999)}`,
+        gender: isFemale ? "Female" : "Male",
+        dob: `${2005 - years.indexOf(year)}-${String(Math.floor(rng() * 12 + 1)).padStart(2, '0')}-${String(Math.floor(rng() * 28 + 1)).padStart(2, '0')}`,
+        course: courseObj.course,
+        department: courseObj.dept,
+        year,
+        collegeId: `${courseObj.prefix}${admissionYear}-${studentId.slice(2)}`,
+        hostel: hostel.name,
+        hostelId: hostel.id,
+        block: hostel.name,
+        floor,
+        room: roomNum,
+        bed: String(b),
+        roomType,
+        admissionDate: `${admissionYear}-08-01`,
+        guardianName,
+        guardianPhone: `+91 ${Math.floor(90000 + rng() * 9999)} ${Math.floor(10000 + rng() * 89999)}`,
+        guardianRelation: guardianRel,
+        attendance: attendanceRate,
+        feeStatus,
+        status: "Active",
+        avatar: null,
+        bio: `Enrolled in ${courseObj.course}. Resident in ${hostel.name} Room ${roomNum}.`
+      });
+    }
+
+    if (hostelStudents.length !== DEMO_RESIDENTS_PER_HOSTEL) {
+      throw new Error(`Expected ${DEMO_RESIDENTS_PER_HOSTEL} demo residents for ${hostel.name}, generated ${hostelStudents.length}.`);
     }
 
     students.push(...hostelStudents);

@@ -1,17 +1,23 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useHostel } from '../../context/HostelContext';
 import { useAuth } from '../../context/AuthContext';
 import { Modal } from '../common/Modal';
 import { StatusBadge } from '../common/StatusBadge';
-import { Wrench, CheckCircle2, UserCheck } from 'lucide-react';
 
 export const ComplaintDetailModal = ({ isOpen, onClose, complaint }) => {
-  const { updateComplaintStatus, staff } = useHostel();
+  const { updateComplaintStatus } = useHostel();
   const { role } = useAuth();
   const isStudent = role === 'student';
 
-  const [assignedStaff, setAssignedStaff] = useState(complaint?.assignedStaff || 'Ramesh Kumar (HVAC Lead)');
-  const [resolutionNotes, setResolutionNotes] = useState(complaint?.resolutionNotes || '');
+  const [assignedStaff, setAssignedStaff] = useState('Ramesh Kumar (HVAC & Electrician)');
+  const [resolutionNotes, setResolutionNotes] = useState('');
+
+  useEffect(() => {
+    if (complaint) {
+      setAssignedStaff(complaint.assignedStaff || 'Ramesh Kumar (HVAC & Electrician)');
+      setResolutionNotes(complaint.resolutionNotes || '');
+    }
+  }, [complaint]);
 
   if (!complaint) return null;
 
@@ -68,7 +74,7 @@ export const ComplaintDetailModal = ({ isOpen, onClose, complaint }) => {
           </div>
         </div>
 
-        {/* Action Controls for Warden & Admin */}
+        {/* Action Controls for Warden */}
         {!isStudent && (
           <div className="pt-4 border-t border-[#EEE4DD] space-y-3">
             <div>

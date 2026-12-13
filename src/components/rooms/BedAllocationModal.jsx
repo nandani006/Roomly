@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useHostel } from '../../context/HostelContext';
 import { Modal } from '../common/Modal';
 import { Avatar } from '../common/Avatar';
@@ -15,13 +15,28 @@ export const BedAllocationModal = ({ isOpen, onClose, room, bed }) => {
   const [selectedStudentId, setSelectedStudentId] = useState(
     displayStudents[0]?.id || ''
   );
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedStudentId(displayStudents[0]?.id || '');
+      setIsSubmitting(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, bed?.bedId]);
 
   const handleAllocate = (e) => {
     e.preventDefault();
-    if (room && bed && selectedStudentId) {
-      allocateBed(room.id || room.roomNumber, bed.bedId, selectedStudentId);
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      if (room && bed && selectedStudentId) {
+        allocateBed(room.id || room.roomNumber, bed.bedId, selectedStudentId);
+      }
+      onClose();
+    } finally {
+      setIsSubmitting(false);
     }
-    onClose();
   };
 
   if (!room || !bed) return null;
@@ -83,10 +98,11 @@ export const BedAllocationModal = ({ isOpen, onClose, room, bed }) => {
           </button>
           <button
             type="submit"
-            className="btn-primary flex items-center gap-1.5 shadow-subtle"
+            disabled={isSubmitting || !selectedStudentId}
+            className="btn-primary flex items-center gap-1.5 shadow-subtle disabled:opacity-60"
           >
             <UserCheck className="w-4 h-4" />
-            <span>Confirm Assignment</span>
+            <span>{isSubmitting ? 'Assigning...' : 'Confirm Assignment'}</span>
           </button>
         </div>
       </form>
