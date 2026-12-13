@@ -1,13 +1,11 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Bed } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { StatusBadge } from '../common/StatusBadge';
-import { useAuth } from '../../context/AuthContext';
 
 export const RoomCard = ({ room }) => {
   const navigate = useNavigate();
-  const { role } = useAuth();
-  const basePrefix = role === 'warden' ? '/warden' : '/admin';
+  const basePrefix = '/warden';
 
   return (
     <div

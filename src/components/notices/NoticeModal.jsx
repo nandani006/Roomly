@@ -14,7 +14,12 @@ export const NoticeModal = ({ isOpen, onClose, noticeToEdit }) => {
     isPinned: false,
   });
 
+  // New: validation error messages
+  const [errors, setErrors] = useState({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
   useEffect(() => {
+    if (!isOpen) return;
     if (noticeToEdit) {
       setFormData({
         title: noticeToEdit.title || '',
@@ -34,16 +39,47 @@ export const NoticeModal = ({ isOpen, onClose, noticeToEdit }) => {
         isPinned: false,
       });
     }
-  }, [noticeToEdit]);
+    setErrors({});
+    setIsSubmitting(false);
+  }, [noticeToEdit, isOpen]);
+
+  // Simple validation rules - returns an object of errors
+  const validate = () => {
+    const newErrors = {};
+    if (formData.title.trim().length < 5) {
+      newErrors.title = 'Title must be at least 5 characters.';
+    }
+    if (formData.description.trim().length < 10) {
+      newErrors.description = 'Description must be at least 10 characters.';
+    }
+    return newErrors;
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (noticeToEdit) {
-      updateNotice(noticeToEdit.id, formData);
-    } else {
-      addNotice(formData);
+    if (isSubmitting) return;
+
+    const newErrors = validate();
+    setErrors(newErrors);
+    // Stop here if there is any error
+    if (Object.keys(newErrors).length > 0) return;
+
+    setIsSubmitting(true);
+    try {
+      const sanitizedPayload = {
+        ...formData,
+        title: formData.title.trim(),
+        description: formData.description.trim(),
+      };
+      if (noticeToEdit) {
+        updateNotice(noticeToEdit.id, sanitizedPayload);
+      } else {
+        addNotice(sanitizedPayload);
+      }
+      onClose();
+    } finally {
+      setIsSubmitting(false);
     }
-    onClose();
   };
 
   return (
@@ -54,19 +90,24 @@ export const NoticeModal = ({ isOpen, onClose, noticeToEdit }) => {
       subtitle="Broadcast announcements across notice boards & student portal"
       maxWidth="max-w-lg"
     >
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+      <form onSubmit={handleSubmit} className="space-y-4 text-xs" noValidate>
         <div>
-          <label className="block font-semibold text-[#443631] mb-1">
+          <label htmlFor="notice-title" className="block font-semibold text-[#443631] mb-1">
             Notice Title
           </label>
           <input
+            id="notice-title"
             type="text"
             required
             placeholder="e.g. Hostel Inspection this Friday"
             className="w-full px-3.5 py-2 rounded-[11px] border border-[#EADFD8] bg-white text-[#51433E] placeholder-[#A0928C] focus:outline-none focus:border-[#8D5961]"
             value={formData.title}
-            onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+            onChange={(e) => {
+              setFormData({ ...formData, title: e.target.value });
+              if (errors.title) setErrors((prev) => ({ ...prev, title: '' }));
+            }}
           />
+          {errors.title && <p className="text-[11px] text-[#9A5D64] mt-1" role="alert">{errors.title}</p>}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -84,6 +125,9 @@ export const NoticeModal = ({ isOpen, onClose, noticeToEdit }) => {
               <option value="Dining">Dining</option>
               <option value="Curfew">Curfew</option>
               <option value="Emergency">Emergency</option>
+              <option value="Inspection">Inspection</option>
+              <option value="Finance">Finance</option>
+              <option value="Sports">Sports</option>
             </select>
           </div>
 
@@ -123,17 +167,25 @@ export const NoticeModal = ({ isOpen, onClose, noticeToEdit }) => {
         </div>
 
         <div>
-          <label className="block font-semibold text-[#443631] mb-1">
+          <label htmlFor="notice-description" className="block font-semibold text-[#443631] mb-1">
             Notice Content / Description
           </label>
           <textarea
+            id="notice-description"
             rows={3}
             required
             placeholder="Write announcement details..."
             className="w-full px-3.5 py-2 rounded-[11px] border border-[#EADFD8] bg-white text-[#51433E] placeholder-[#A0928C] focus:outline-none focus:border-[#8D5961]"
             value={formData.description}
-            onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+            onChange={(e) => {
+              setFormData({ ...formData, description: e.target.value });
+              if (errors.description) setErrors((prev) => ({ ...prev, description: '' }));
+            }}
           />
+          <div className="flex justify-between mt-1">
+            <span className="text-[11px] text-[#9A5D64]" role={errors.description ? 'alert' : undefined}>{errors.description}</span>
+            <span className="text-[11px] text-[#8B7D76]">{formData.description.length} characters</span>
+          </div>
         </div>
 
         <div className="flex items-center gap-2 pt-1">
@@ -159,9 +211,10 @@ export const NoticeModal = ({ isOpen, onClose, noticeToEdit }) => {
           </button>
           <button
             type="submit"
-            className="btn-primary shadow-subtle"
+            disabled={isSubmitting}
+            className="btn-primary shadow-subtle disabled:opacity-60"
           >
-            {noticeToEdit ? 'Update Notice' : 'Publish Notice'}
+            {isSubmitting ? 'Saving...' : noticeToEdit ? 'Update Notice' : 'Publish Notice'}
           </button>
         </div>
       </form>

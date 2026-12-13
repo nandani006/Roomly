@@ -4,7 +4,6 @@ import {
   Plus,
   Clock,
   CheckCircle2,
-  AlertCircle,
   Eye,
   Filter
 } from 'lucide-react';
@@ -23,24 +22,17 @@ export const StudentComplaints = () => {
   const [selectedComplaint, setSelectedComplaint] = useState(null);
   const [statusFilter, setStatusFilter] = useState('All');
 
-  const studentName = user?.name || 'Rahul Sharma';
-  const studentId = user?.studentId || user?.id || 'ST1024';
-  const studentRoom = user?.room || '203';
+  const studentId = user?.studentId || user?.id || '';
 
   // Filter complaints strictly for the logged-in student
-  const myComplaints = complaints.filter((c) => {
-    const isMine =
-      c.studentId === studentId ||
-      c.studentName === studentName ||
-      (c.room === studentRoom && (c.hostel === user?.hostel || !c.hostel));
+  const allMyComplaints = complaints.filter((c) => c.studentId === studentId);
+  const myComplaints = allMyComplaints.filter(
+    (c) => statusFilter === 'All' || c.status === statusFilter
+  );
 
-    const matchesStatus = statusFilter === 'All' || c.status === statusFilter;
-    return isMine && matchesStatus;
-  });
-
-  const openCount = myComplaints.filter((c) => c.status === 'Open').length;
-  const inProgressCount = myComplaints.filter((c) => c.status === 'In Progress').length;
-  const resolvedCount = myComplaints.filter((c) => c.status === 'Resolved').length;
+  const openCount = allMyComplaints.filter((c) => c.status === 'Open').length;
+  const inProgressCount = allMyComplaints.filter((c) => c.status === 'In Progress').length;
+  const resolvedCount = allMyComplaints.filter((c) => c.status === 'Resolved').length;
 
   return (
     <div className="space-y-6">

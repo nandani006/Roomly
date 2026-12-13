@@ -8,6 +8,7 @@ import React from 'react';
 const STATUS_CONFIG = {
   // Success Group
   'Paid': { bg: 'bg-[#E7F1E8]', text: 'text-[#58775D]', dot: 'bg-[#58775D]' },
+  'Fully Paid': { bg: 'bg-[#E7F1E8]', text: 'text-[#58775D]', dot: 'bg-[#58775D]' },
   'Active': { bg: 'bg-[#E7F1E8]', text: 'text-[#58775D]', dot: 'bg-[#58775D]' },
   'Present': { bg: 'bg-[#E7F1E8]', text: 'text-[#58775D]', dot: 'bg-[#58775D]' },
   'Available': { bg: 'bg-[#E7F1E8]', text: 'text-[#58775D]', dot: 'bg-[#58775D]' },
@@ -16,10 +17,15 @@ const STATUS_CONFIG = {
   'Low': { bg: 'bg-[#E7F1E8]', text: 'text-[#58775D]', dot: 'bg-[#58775D]' },
   'Normal': { bg: 'bg-[#E7F1E8]', text: 'text-[#58775D]', dot: 'bg-[#58775D]' },
 
-  // Warning Group (Partial, Leave, In Progress, Medium)
+  // Warning Group (Partial, Partially Paid, Due Soon, Leave, In Progress, Medium)
   'In Progress': { bg: 'bg-[#F6EAD7]', text: 'text-[#A47745]', dot: 'bg-[#A47745]' },
   'Partially Occupied': { bg: 'bg-[#F6EAD7]', text: 'text-[#A47745]', dot: 'bg-[#A47745]' },
   'Partial': { bg: 'bg-[#F6EAD7]', text: 'text-[#A47745]', dot: 'bg-[#A47745]' },
+  'Partially Paid': { bg: 'bg-[#F6EAD7]', text: 'text-[#A47745]', dot: 'bg-[#A47745]' },
+  'Payment Partially Completed': { bg: 'bg-[#F6EAD7]', text: 'text-[#A47745]', dot: 'bg-[#A47745]' },
+  'Upcoming Due Date': { bg: 'bg-[#F5EBE6]', text: 'text-[#8D5961]', dot: 'bg-[#8D5961]' },
+  'Due Soon': { bg: 'bg-[#FBF0D9]', text: 'text-[#B26B1F]', dot: 'bg-[#B26B1F]' },
+  'Fee Due Soon': { bg: 'bg-[#FBF0D9]', text: 'text-[#B26B1F]', dot: 'bg-[#B26B1F]' },
   'Medium': { bg: 'bg-[#F6EAD7]', text: 'text-[#A47745]', dot: 'bg-[#A47745]' },
   'On Leave': { bg: 'bg-[#F6EAD7]', text: 'text-[#A47745]', dot: 'bg-[#A47745]' },
   'Late': { bg: 'bg-[#F6EAD7]', text: 'text-[#A47745]', dot: 'bg-[#A47745]' },
@@ -30,6 +36,7 @@ const STATUS_CONFIG = {
   'Pending': { bg: 'bg-[#F1DDDD]', text: 'text-[#9A5D64]', dot: 'bg-[#9A5D64]' },
   'Open': { bg: 'bg-[#F1DDDD]', text: 'text-[#9A5D64]', dot: 'bg-[#9A5D64]' },
   'Overdue': { bg: 'bg-[#F1DDDD]', text: 'text-[#9A5D64]', dot: 'bg-[#9A5D64]' },
+  'Payment Overdue': { bg: 'bg-[#F1DDDD]', text: 'text-[#9A5D64]', dot: 'bg-[#9A5D64]' },
   'Urgent': { bg: 'bg-[#F1DDDD]', text: 'text-[#9A5D64]', dot: 'bg-[#9A5D64]' },
   'High': { bg: 'bg-[#F1DDDD]', text: 'text-[#9A5D64]', dot: 'bg-[#9A5D64]' },
   'Absent': { bg: 'bg-[#F1DDDD]', text: 'text-[#9A5D64]', dot: 'bg-[#9A5D64]' },

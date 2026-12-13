@@ -5,16 +5,9 @@ import {
   CalendarCheck,
   Wrench,
   UtensilsCrossed,
-  BellRing,
   ArrowRight,
   Eye,
-  Check,
-  X,
-  Coffee,
-  Sun,
-  Cookie,
-  Moon,
-  Clock
+  CreditCard
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useHostel } from '../../context/HostelContext';
@@ -22,15 +15,18 @@ import { StatCard } from '../../components/common/StatCard';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { LeaveDetailModal } from '../../components/leave/LeaveDetailModal';
 import { ComplaintDetailModal } from '../../components/complaints/ComplaintDetailModal';
-import { formatDate } from '../../utils/formatters';
+import { formatDate, formatCurrency, formatTime12h } from '../../utils/formatters';
 
 export const WardenDashboard = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { metrics, leaveRequests, complaints, mess, notices, activityTimeline, approveLeaveRequest, rejectLeaveRequest } = useHostel();
+  const { metrics, leaveRequests, complaints, mess, activityTimeline, approveLeaveRequest, rejectLeaveRequest } = useHostel();
 
-  const [selectedLeave, setSelectedLeave] = useState(null);
-  const [selectedComplaint, setSelectedComplaint] = useState(null);
+  const [selectedLeaveId, setSelectedLeaveId] = useState(null);
+  const [selectedComplaintId, setSelectedComplaintId] = useState(null);
+
+  const selectedLeave = leaveRequests.find((l) => l.id === selectedLeaveId) || null;
+  const selectedComplaint = complaints.find((c) => c.id === selectedComplaintId) || null;
 
   const firstName = user?.name?.split(' ')[0] || 'Neha';
 
@@ -61,18 +57,18 @@ export const WardenDashboard = () => {
 
         <StatCard
           icon={CalendarCheck}
-          title="On Approved Leave"
-          value={String(metrics.attendance.onLeave)}
-          subtitle="Residents outstation"
+          title="Pending Gatepasses"
+          value={String(metrics.leaves.pending)}
+          subtitle={`${metrics.attendance.onLeave} residents currently on leave`}
           onClick={() => navigate('/warden/leave')}
         />
 
         <StatCard
-          icon={CalendarCheck}
-          title="Pending Approvals"
-          value={String(metrics.leaves.pending)}
-          subtitle="Gate passes awaiting approval"
-          onClick={() => navigate('/warden/leave')}
+          icon={CreditCard}
+          title="Pending Hostel Fees"
+          value={formatCurrency(metrics.payments.pending, true)}
+          subtitle={`${metrics.payments.overdueCount} overdue • ${metrics.payments.dueSoonCount} due soon`}
+          onClick={() => navigate('/warden/payments')}
         />
 
         <StatCard
@@ -108,53 +104,59 @@ export const WardenDashboard = () => {
             </div>
 
             <div className="space-y-3">
-              {pendingLeaves.map((req) => (
-                <div
-                  key={req.id}
-                  className="p-3.5 rounded-xl bg-[#FAF5F1] border border-[#EEE4DD] space-y-2 text-xs"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <p className="font-semibold text-[#443631]">{req.studentName}</p>
-                      <p className="text-[11px] text-[#8B7D76]">{req.hostel || 'Rose Hostel'} • Room {req.room} ({req.course})</p>
-                    </div>
-                    <span className="font-mono text-[10px] text-[#8D5961] font-semibold">
-                      {formatDate(req.from)} → {formatDate(req.to)}
-                    </span>
-                  </div>
-
-                  <p className="text-[11px] text-[#756963] line-clamp-1 italic">
-                    "{req.reason}"
-                  </p>
-
-                  <div className="pt-2 border-t border-[#EEE4DD]/80 flex items-center justify-between">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedLeave(req)}
-                      className="text-[#8D5961] hover:underline font-medium flex items-center gap-1"
-                    >
-                      <Eye className="w-3 h-3" /> View Details
-                    </button>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => rejectLeaveRequest(req.id)}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[#9A5D64] bg-[#F1DDDD] hover:bg-[#EAD9D5] transition-colors"
-                      >
-                        Decline
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => approveLeaveRequest(req.id)}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white bg-[#8D5961] hover:bg-[#7C4D55] transition-colors shadow-xs"
-                      >
-                        Approve
-                      </button>
-                    </div>
-                  </div>
+              {pendingLeaves.length === 0 ? (
+                <div className="p-6 rounded-xl bg-[#FAF5F1] border border-[#EEE4DD] text-center text-xs text-[#8B7D76]">
+                  All pending gatepass applications have been reviewed.
                 </div>
-              ))}
+              ) : (
+                pendingLeaves.map((req) => (
+                  <div
+                    key={req.id}
+                    className="p-3.5 rounded-xl bg-[#FAF5F1] border border-[#EEE4DD] space-y-2 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-[#443631]">{req.studentName}</p>
+                        <p className="text-[11px] text-[#8B7D76]">{req.hostel || 'Rose Hostel'} • Room {req.room} ({req.course})</p>
+                      </div>
+                      <span className="font-mono text-[10px] text-[#8D5961] font-semibold text-right">
+                        {formatDate(req.from)} {formatTime12h(req.departureTime)} → {formatDate(req.to)} {formatTime12h(req.returnTime)}
+                      </span>
+                    </div>
+
+                    <p className="text-[11px] text-[#756963] line-clamp-1 italic">
+                      "{req.reason}"
+                    </p>
+
+                    <div className="pt-2 border-t border-[#EEE4DD]/80 flex items-center justify-between">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedLeaveId(req.id)}
+                        className="text-[#8D5961] hover:underline font-medium flex items-center gap-1"
+                      >
+                        <Eye className="w-3 h-3" /> Review Details
+                      </button>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => rejectLeaveRequest(req.id)}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[#9A5D64] bg-[#F1DDDD] hover:bg-[#EAD9D5] transition-colors"
+                        >
+                          Reject
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => approveLeaveRequest(req.id)}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white bg-[#8D5961] hover:bg-[#7C4D55] transition-colors shadow-xs"
+                        >
+                          Approve
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -184,7 +186,7 @@ export const WardenDashboard = () => {
               {activeComplaints.map((c) => (
                 <div
                   key={c.id}
-                  onClick={() => setSelectedComplaint(c)}
+                  onClick={() => setSelectedComplaintId(c.id)}
                   className="p-3.5 rounded-xl bg-[#FAF5F1] hover:bg-[#F5EBE6] border border-[#EEE4DD] transition-colors cursor-pointer space-y-1.5 text-xs"
                 >
                   <div className="flex items-center justify-between">
@@ -286,13 +288,13 @@ export const WardenDashboard = () => {
       {/* Modals */}
       <LeaveDetailModal
         isOpen={!!selectedLeave}
-        onClose={() => setSelectedLeave(null)}
+        onClose={() => setSelectedLeaveId(null)}
         request={selectedLeave}
       />
 
       <ComplaintDetailModal
         isOpen={!!selectedComplaint}
-        onClose={() => setSelectedComplaint(null)}
+        onClose={() => setSelectedComplaintId(null)}
         complaint={selectedComplaint}
       />
     </div>

@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
-import { UtensilsCrossed, Check } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Check } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { useHostel } from '../../context/HostelContext';
 
 export const EditMenuModal = ({ isOpen, onClose }) => {
-  const { mess, updateWeeklyMeal } = useHostel();
+  const { mess, updateWeeklyDayMenu } = useHostel();
 
   const [selectedDay, setSelectedDay] = useState('Monday');
   const [formData, setFormData] = useState({
@@ -14,10 +14,27 @@ export const EditMenuModal = ({ isOpen, onClose }) => {
     dinner: mess.weeklyMenu?.Monday?.dinner || 'Rajma, Rice, Roti, Mixed Vegetable, Curd'
   });
 
+  const [errorMsg, setErrorMsg] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
   const daysOfWeek = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const dayData = mess.weeklyMenu?.[selectedDay] || {};
+    setFormData({
+      breakfast: dayData.breakfast || '',
+      lunch: dayData.lunch || '',
+      snacks: dayData.snacks || '',
+      dinner: dayData.dinner || '',
+    });
+    setErrorMsg('');
+    setIsSubmitting(false);
+  }, [isOpen, selectedDay, mess.weeklyMenu]);
 
   const handleDayChange = (day) => {
     setSelectedDay(day);
+    setErrorMsg('');
     const dayData = mess.weeklyMenu[day] || {};
     setFormData({
       breakfast: dayData.breakfast || '',
@@ -29,11 +46,25 @@ export const EditMenuModal = ({ isOpen, onClose }) => {
 
   const handleSave = (e) => {
     e.preventDefault();
-    updateWeeklyMeal(selectedDay, 'breakfast', formData.breakfast);
-    updateWeeklyMeal(selectedDay, 'lunch', formData.lunch);
-    updateWeeklyMeal(selectedDay, 'snacks', formData.snacks);
-    updateWeeklyMeal(selectedDay, 'dinner', formData.dinner);
-    onClose();
+    if (isSubmitting) return;
+    const { breakfast, lunch, snacks, dinner } = formData;
+    if (!breakfast.trim() || !lunch.trim() || !snacks.trim() || !dinner.trim()) {
+      setErrorMsg('Please fill in all 4 meal sessions before saving.');
+      return;
+    }
+    setErrorMsg('');
+    setIsSubmitting(true);
+    try {
+      updateWeeklyDayMenu(selectedDay, {
+        breakfast: breakfast.trim(),
+        lunch: lunch.trim(),
+        snacks: snacks.trim(),
+        dinner: dinner.trim(),
+      });
+      onClose();
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -41,10 +72,15 @@ export const EditMenuModal = ({ isOpen, onClose }) => {
       isOpen={isOpen}
       onClose={onClose}
       title="Edit Mess Menu"
-      description="Update meals served for any day of the week."
-      size="lg"
+      subtitle="Update meals served for any day of the week."
+      maxWidth="max-w-lg"
     >
-      <form onSubmit={handleSave} className="space-y-4">
+      <form onSubmit={handleSave} className="space-y-4" noValidate>
+        {errorMsg && (
+          <div className="p-3 rounded-xl bg-[#F1DDDD] text-[#9A5D64] text-xs font-medium border border-[#EAD9D5]" role="alert">
+            {errorMsg}
+          </div>
+        )}
         {/* Day selection */}
         <div>
           <label className="block text-xs font-semibold text-[#443631] mb-1.5">
@@ -142,10 +178,11 @@ export const EditMenuModal = ({ isOpen, onClose }) => {
           </button>
           <button
             type="submit"
-            className="btn-primary flex items-center gap-1.5 shadow-subtle"
+            disabled={isSubmitting}
+            className="btn-primary flex items-center gap-1.5 shadow-subtle disabled:opacity-60"
           >
             <Check className="w-4 h-4" />
-            <span>Save Menu</span>
+            <span>{isSubmitting ? 'Saving...' : 'Save Menu'}</span>
           </button>
         </div>
       </form>
